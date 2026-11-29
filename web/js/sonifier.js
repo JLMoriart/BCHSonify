@@ -23,7 +23,51 @@ export const OUTPUT_DB = 9;  // dB: the sonification's level, as heard at Volume
 // odd (a pile-up of notes, a bug, the Volume slider at +6 dB) comes out loud enough to hurt. Normally idle.
 const LIMITER = { threshold: -1.5, knee: 0, ratio: 20, attack: 0.002, release: 0.15 };
 
-export const PARTIAL_KEYS = ["partial2", "partial3", "partial4", "partial5", "partial6"];
+// Transactions with several notes: quieter and strummed (tuned by ear in the fan-out lab, 2026-11-29). A transaction with many outputs on different
+// amounts sounds a cluster of neighbouring harmonics of 30 Hz, all at once: rough. From `bigFrom` distinct notes:
+//  - level budget: every note starts quieter, by (bigFrom / notes)^budgetExp (0.5: about the power of a bigFrom-note
+//    transaction), never by more than budgetFloor dB; a note already ringing louder keeps its level
+//  - strum: the notes start one after another, `strumMs` apart (closer if needed to fit in strumMax s), in
+//    `strumOrder`, each up to strumJitter% of a gap early or late (the same each time for a transaction)
+// And a gentle compressor on all the notes (not the block note), ahead of the safety limiter.
+export const MANY_NOTES = {
+  bigFrom: 2,
+  budgetExp: 0.2, budgetFloor: -18,
+  strumMs: 5, strumMax: 0.6, strumOrder: "amount", strumJitter: 5, // order: up | down | random | amount (output order)
+  compThr: -36, compRatio: 2, compKnee: 10, compAttack: 30, compRelease: 700, compMakeup: 0,
+};
+
+function strHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
+function mulberry32(seed) {
+  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+/** A transaction's notes, [{ h, life, gain, delay }]: one per distinct harmonic (the last output on it sets the hold,
+ *  as before), quieter and strummed when it has several (MANY_NOTES). delay: s after the transaction that the note starts. */
+export function txNotes(ev, p = MANY_NOTES) {
+  const by = new Map(); // h -> [sats, index of its first output]
+  ev.outputs.forEach((sats, i) => { const h = harmonicFor(sats); if (h) by.set(h, [sats, by.has(h) ? by.get(h)[1] : i]); });
+  const notes = [...by].sort((a, b) => a[0] - b[0]).map(([h, [sats, i]]) => ({ h, life: holdTime(sats), gain: 1, delay: 0, i }));
+  const k = notes.length, N = p.bigFrom;
+  if (k < N || k < 2) return notes;
+  const gain = k > N ? Math.max(dbToAmp(p.budgetFloor), Math.pow(N / k, p.budgetExp)) : 1;
+  const rnd = mulberry32(strHash(ev.txid || "")), gap = Math.min(p.strumMs / 1000, p.strumMax / (k - 1));
+  const order = p.strumOrder === "down" ? notes.slice().reverse() : p.strumOrder === "random" ? notes.map((n) => [rnd(), n]).sort((a, b) => a[0] - b[0]).map((x) => x[1])
+    : p.strumOrder === "amount" ? notes.slice().sort((a, b) => a.i - b.i) : notes;
+  order.forEach((n, i) => { n.gain = gain; n.delay = i ? Math.max(0, i * gap + gap * (p.strumJitter / 100) * (rnd() * 2 - 1) * 0.5) : 0; });
+  return notes;
+}
+
+/** The compressor's settings, and the gain after it that takes back the make-up gain the browser adds by itself
+ *  (Web Audio: (1 / its gain at 0 dB in)^0.6), plus our own make-up. */
+function notesComp(p = MANY_NOTES) {
+  const knee = p.compKnee / 2, at0 = -p.compThr <= knee ? 0 : p.compThr + knee + -(p.compThr + knee) / p.compRatio;
+  return [{ threshold: p.compThr, ratio: p.compRatio, knee: p.compKnee, attack: p.compAttack / 1000, release: p.compRelease / 1000 },
+    dbToAmp(p.compMakeup + 0.6 * at0)];
+}
+
+export const PARTIAL_KEYS =["partial2", "partial3", "partial4", "partial5", "partial6"];
 export const PARTIAL_DECAY_KEYS = PARTIAL_KEYS.map((k) => k + "Decay");
 const MOVEMENT_KEYS = ["driftDepth", "driftRate", "noteVibratoDepth", "noteVibratoRate"];
 const waveCache = new WeakMap();
@@ -149,18 +193,19 @@ class SineVoice {
     };
   }
 
-  /** (Re-)sound: every component back to the start level, each fade restarted,
-   *  as if triggered `age` s ago. */
-  trigger(life, age = 0) {
+  /** (Re-)sound: every component back to the start level (x gain: a big transaction's notes start quieter, but
+   *  never below where the note already is), each fade restarted, as if triggered `age` s ago. */
+  trigger(life, age = 0, gain = 1) {
     const c = CONFIG, t = this.ctx.currentTime;
     this.life = life;
+    this.gain = gain;
     this.t0 = t - age;
     for (const g of this.groups) {
       const glife = life * g.factor;
       if (age >= glife) continue; // this group has already faded out
       if (!g.osc) this.startGroup(g);
-      const level = this.peak * Math.pow(this.floor / this.peak, age / glife);
-      g.end = g.fade.schedule(t, level, this.floor, Math.max(c.attack + 0.001, glife - age), c.attack, c.release);
+      const level = Math.max(g.fade.valueAt(t), this.peak * gain * Math.pow(this.floor / this.peak, age / glife));
+      g.end = g.fade.schedule(t, level, Math.min(level, this.floor * gain), Math.max(c.attack + 0.001, glife - age), c.attack, c.release);
       g.osc.stop(g.end + 0.01);
     }
     if (this.groups.every((g) => !g.osc)) this.ended();
@@ -178,7 +223,7 @@ class SineVoice {
     const old = this.groups;
     this.groups = noteGroups(this.ctx, this.h, p).map((g) => ({ ...g, osc: null }));
     for (const g of old) if (g.osc) g.osc.stop(g.fade.release(this.ctx.currentTime, 0.02) + 0.01);
-    if (this.life) this.trigger(this.life, this.ctx.currentTime - this.t0);
+    if (this.life) this.trigger(this.life, this.ctx.currentTime - this.t0, this.gain);
   }
 
   release(seconds = 0.05) {
@@ -239,14 +284,18 @@ export class Sonifier {
     if (ev.type === "block") {
       this.trigger(CONFIG.blockHarmonic, blockHold(ev), age, true);
     } else if (ev.type === "tx") {
-      for (const sats of ev.outputs) {
-        const h = harmonicFor(sats);
-        if (h) this.trigger(h, holdTime(sats), age, false);
-      }
+      for (const n of txNotes(ev)) this.note(n, age - n.delay);
     }
   }
 
-  trigger(h, life, age, isBlock) {
+  /** A transaction's note, `age` s into it; negative: it starts that much later (strummed). */
+  note(n, age) {
+    if (age >= 0) { this.trigger(n.h, n.life, age, false, n.gain); return; }
+    const due = performance.now() - age * 1000;
+    setTimeout(() => { if (this.playing) this.trigger(n.h, n.life, Math.max(0, (performance.now() - due) / 1000), false, n.gain); }, -age * 1000);
+  }
+
+  trigger(h, life, age, isBlock, gain = 1) {
     if (age >= life) return;
     let v = this.voices.get(h);
     if (!v) {
@@ -260,7 +309,7 @@ export class Sonifier {
       v.strike(age);
       v.setHold(life, age);
     } else {
-      v.trigger(life, age);
+      v.trigger(life, age, gain);
     }
     this.changed();
   }
@@ -296,12 +345,17 @@ export class Sonifier {
     this.master.gain.linearRampToValueAtTime(1, t + FADE_IN);
     this.master.connect(this.boost);
     this.space = new Space(ctx, this.master, p);
+    // sine bus -> its compressor (MANY_NOTES) -> master, and the sends
     this.sines = new GainNode(ctx);
-    this.sines.connect(this.master);
+    const [comp, makeup] = notesComp();
+    this.sinesComp = new DynamicsCompressorNode(ctx, comp);
+    this.sinesOut = new GainNode(ctx, { gain: makeup });
+    this.sines.connect(this.sinesComp).connect(this.sinesOut);
+    this.sinesOut.connect(this.master);
     this.sineSend = new GainNode(ctx, { gain: p.harmonicsSend });
-    this.sines.connect(this.sineSend).connect(this.space.reverbIn);
+    this.sinesOut.connect(this.sineSend).connect(this.space.reverbIn);
     this.sineEcho = new GainNode(ctx, { gain: p.harmonicsEchoSend });
-    this.sines.connect(this.sineEcho).connect(this.space.echoIn);
+    this.sinesOut.connect(this.sineEcho).connect(this.space.echoIn);
     try { // the waves are an extra layer: a failure there must not silence the notes
       this.waves = new Waves(ctx, this.master, this.space.reverbIn, p);
     } catch (e) {
@@ -313,12 +367,12 @@ export class Sonifier {
     const now = this.serverNow(), latest = new Map();
     for (const ev of this.log) {
       if (ev.type === "block") latest.set(CONFIG.blockHarmonic, { t: ev.t, life: blockHold(ev), block: true });
-      else for (const sats of ev.outputs) {
-        const h = harmonicFor(sats);
-        if (h) latest.set(h, { t: ev.t, life: holdTime(sats), block: false });
-      }
+      else for (const n of txNotes(ev)) latest.set(n.h, { t: ev.t + n.delay, n });
     }
-    for (const [h, s] of latest) this.trigger(h, s.life, now - s.t, s.block);
+    for (const [h, s] of latest) {
+      if (s.block) this.trigger(h, s.life, now - s.t, true);
+      else this.note(s.n, now - s.t);
+    }
   }
 
   /** Stop sound (mute): quick fade, drop every voice. Events keep being logged. */
@@ -330,9 +384,9 @@ export class Sonifier {
     this.masterFade.release(this.ctx.currentTime, 0.05); // also cuts the reverb/echo tails smoothly
     const waves = this.waves;
     if (waves) setTimeout(() => waves.stop(), 100);
-    const nodes = [this.master, this.sines, this.sineSend, this.sineEcho], space = this.space;
+    const nodes = [this.master, this.sines, this.sinesComp, this.sinesOut, this.sineSend, this.sineEcho], space = this.space;
     setTimeout(() => { nodes.forEach((n) => n.disconnect()); space.disconnect(); }, 200);
-    this.master = this.space = this.sines = this.sineSend = this.sineEcho = this.waves = null;
+    this.master = this.space = this.sines = this.sinesComp = this.sinesOut = this.sineSend = this.sineEcho = this.waves = null;
     this.changed();
   }
 
