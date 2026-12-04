@@ -165,6 +165,7 @@ class Relay:
         self.rest_until = 0.0
         self.donate = None  # the donation address's locking script (bytes), if watching for donations
         self.shop = None    # the music shop (shop.Shop), with --xpub
+        self.visits = None  # the visit stats (visits.VisitLog), with --visits
         self.catch_up_on_block = False  # the shop's scan for payments made while away, again at the next block
 
     def seed(self, mempool):
@@ -201,13 +202,39 @@ class Relay:
         q.put_nowait(json.dumps({"type": "hello", "now": now, "history_s": self.history_s,
                                  "events": list(self.history), "mempool": waiting}, separators=(",", ":")))
         self.clients.add(q)
+        visit, reader = None, None
+        if self.visits:  # what the page says about the visit (visits.py), read alongside the sending
+            headers = getattr(ws, "request_headers", None) or ws.request.headers
+            visit = self.visits.visit(headers)
+            reader = asyncio.create_task(self.read(ws, visit, q))
         try:
             while q in self.clients or not q.empty():
-                await ws.send(await q.get())
+                msg = await q.get()
+                if msg is None:  # the page went (read() saw the connection close)
+                    break
+                await ws.send(msg)
         except websockets.ConnectionClosed:
             pass
         finally:
             self.clients.discard(q)
+            if reader:
+                reader.cancel()
+                visit.close()
+
+    async def read(self, ws, visit, q):
+        try:
+            async for msg in ws:
+                visit.message(msg)
+        except websockets.ConnectionClosed:
+            pass
+        # closed: wake the sending loop now (it may be waiting for the next event), so the visit ends when it did
+        self.clients.discard(q)
+        while True:
+            try:
+                q.put_nowait(None)
+                break
+            except asyncio.QueueFull:
+                q.get_nowait()
 
     async def rpc(self, *args, timeout=10):
         proc = await asyncio.create_subprocess_exec(
@@ -343,6 +370,8 @@ class Relay:
             pays = flags.pop("pays", None)
             if pays:
                 self.shop.paid(txid, pays)
+            if self.visits and flags.get("donation"):
+                self.visits.write({"type": "donation", "t": round(now, 1), "txid": txid, "sats": flags["donation"]})
             self.queue.put_nowait({"type": "tx", "t": now, "txid": txid, "outputs": outs, "size": len(body), **flags})
 
 
@@ -360,6 +389,7 @@ async def main():
     p.add_argument("--shop-catalog", default="/var/www/bchsonify/music.json", help="the shop's track list and price")
     p.add_argument("--shop-state", default="/var/lib/bchsonify/shop.json", help="where the shop keeps its orders")
     p.add_argument("--shop-port", type=int, default=8766, help="the shop's HTTP port (on --host)")
+    p.add_argument("--visits", help="keep visit stats in this JSON-lines file (visits.py; server/stats.py reports)")
     a = p.parse_args()
 
     cli = shlex.split(a.cli) if a.cli else None
@@ -380,7 +410,12 @@ async def main():
         if cli:
             asyncio.create_task(relay.shop.catch_up(relay.rpc))
             relay.catch_up_on_block = True
-    async with websockets.serve(relay.handler, a.host, a.port):
+    if a.visits:
+        from visits import VisitLog
+        relay.visits = VisitLog(a.visits)
+        print(f"relay: visit stats in {a.visits}", flush=True)
+    # (what a page sends is a few short messages: anything big is refused)
+    async with websockets.serve(relay.handler, a.host, a.port, max_size=4096):
         print(f"relay: serving ws://{a.host}:{a.port}", flush=True)
         worker = asyncio.create_task(relay.worker())  # noqa: F841 -- held so it isn't garbage-collected
         await relay.zmq_loop(a.zmq)

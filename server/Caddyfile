@@ -10,6 +10,22 @@
 	header X-Content-Type-Options nosniff
 	header Referrer-Policy strict-origin-when-cross-origin
 
+	# an access log for server/stats.py (page loads, where visitors came from): addresses cut to their network
+	# (the last part blanked), and nothing from the shop or the paid downloads (their addresses carry an order's key)
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 20MiB
+			roll_keep 10
+		}
+		format filter {
+			wrap json
+			request>remote_ip ip_mask 24 48
+			request>client_ip ip_mask 24 48
+		}
+	}
+	log_skip /shop/*
+	log_skip /dl/*
+
 	handle /ws {
 		reverse_proxy 127.0.0.1:8765
 	}

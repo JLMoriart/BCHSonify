@@ -15,6 +15,7 @@ import { CONFIG, SATS_PER_BCH, blockHold } from "./mapping.js";
 import { Sonifier } from "./sonifier.js";
 import { Radio, radioSongs } from "./radio.js";
 import { soundControls } from "./soundstart.js";
+import { stat, visitStats } from "./stats.js";
 import { startingSound, workbench } from "./workbench.js";
 
 const cv = document.getElementById("scene");
@@ -2508,7 +2509,11 @@ if (stress) { // starts with an empty beach; the first full block comes after on
     hello(msg) { sonifier.hello(msg); liveFeed.hello(msg); },
     event(ev) { sonifier.event(ev); liveFeed.event(ev); },
   };
-  new RelayFeed(relayUrl(), both, (st) => { feedEl.textContent = st; });
+  const feed = new RelayFeed(relayUrl(), both, (st) => { feedEl.textContent = st; });
+  // visit stats (stats.js): which sound is playing, as the visitor hears it
+  visitStats(feed, () => (radio && radio.on ? (radio.sounding ? "radio" : "off") : sonifier.playing ? "tx" : "off"));
+  const tracks = document.getElementById("radioLink");
+  if (tracks) tracks.addEventListener("click", () => stat("radio-tracks"));
 }
 if (!synthetic) for (const id of ["mine", "add", "cut"]) ctl(id).hidden = true; // only for made-up traffic
 

@@ -22,6 +22,7 @@ export class RelayFeed {
     if (this.closed) return;
     this.onstatus("connecting");
     const ws = (this.ws = new WebSocket(this.url));
+    ws.onopen = () => { if (this.onopen) this.onopen(); };
     ws.onmessage = (m) => {
       const msg = JSON.parse(m.data);
       if (msg.type === "hello") {
@@ -39,6 +40,9 @@ export class RelayFeed {
       this.retry = Math.min(30, this.retry * 2);
     };
   }
+
+  /** A message to the relay (visit stats, stats.js); dropped while not connected (the next connect resends the state). */
+  send(msg) { if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg)); }
 
   stop() { this.closed = true; if (this.ws) this.ws.close(); }
 }

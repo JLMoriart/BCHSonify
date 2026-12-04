@@ -2,6 +2,7 @@
 // scan, or from a wallet connected with WizardConnect (pick an amount, then sign in the wallet).
 // Every donation sends up a firework; the amount picks the sea animal it becomes (fireworks.js).
 import { ANIMALS, FIRST_ANIMAL_SATS, fireworkTier } from "./fireworks.js";
+import { stat } from "./stats.js";
 
 const AMOUNTS = ANIMALS.map((name, k) => ({ sats: FIRST_ANIMAL_SATS * 2 ** k, name }));
 const btc = (sats) => (sats / 1e8).toFixed(8).replace(/\.?0+$/, "");
@@ -24,7 +25,7 @@ export async function setupDonate(button, dialog, skyBottom = () => 0) {
     if (top + h > room) top = Math.max(b.bottom + 10, room - h);
     Object.assign(dialog.style, { left: `${left}px`, top: `${top}px`, maxHeight: `${room - top}px` });
   };
-  button.onclick = () => { dialog.showModal(); place(); };
+  button.onclick = () => { dialog.showModal(); place(); stat("fireworks"); };
   addEventListener("resize", place);
   $(".close").onclick = () => dialog.close();
   dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); }); // a click outside it
@@ -95,6 +96,7 @@ export async function setupDonate(button, dialog, skyBottom = () => 0) {
     try {
       const txid = await session.donate(address, wantSats, (text) => { status.textContent = text; });
       status.textContent = `Sent, thank you! Watch the sky. (${txid.slice(0, 12)}…)`;
+      stat("donated");
       dialog.close(); // out of the way of the firework (this message is still there if they open it again)
     } catch (e) { status.textContent = `Not sent: ${e.message || e}`; }
     $("#wizSend").disabled = false;

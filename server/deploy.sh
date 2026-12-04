@@ -11,6 +11,8 @@
 #   - runs the music shop (shop.py) when BCHSONIFY_XPUB is set: the sales wallet's account xpub. Its orders
 #     are kept in /var/lib/bchsonify (systemd's StateDirectory); it may also ask the node scantxoutset, to
 #     find payments made while it was down
+#   - keeps visit stats (visits.py) in /var/lib/bchsonify/visits.jsonl; stats.py reports them:
+#       ssh $BCHSONIFY_VPS python3 /opt/bchsonify/stats.py
 # Server login comes from BCHSONIFY_VPS, and the shop's xpub from BCHSONIFY_XPUB (env or ../run_node.env).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -24,7 +26,7 @@ XPUB=${BCHSONIFY_XPUB:-}
 [ -z "$XPUB" ] || python3 hdkey.py "$XPUB" 1 >/dev/null # not an xpub: stops here
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 sed "s|^ExecStart=.*|&${DONATE:+ --donate $DONATE}${XPUB:+ --xpub $XPUB}|" bchsonify-relay.service > "$TMP/bchsonify-relay.service"
-scp -q relay.py shop.py hdkey.py "$TMP/bchsonify-relay.service" "$VPS":/tmp/
+scp -q relay.py shop.py hdkey.py visits.py stats.py "$TMP/bchsonify-relay.service" "$VPS":/tmp/
 ssh "$VPS" 'set -e
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-zmq python3-websockets >/dev/null
 id bchsonify >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin bchsonify
@@ -38,9 +40,9 @@ EOF
 visudo -cf /tmp/bchsonify.sudoers >/dev/null
 install -m 440 /tmp/bchsonify.sudoers /etc/sudoers.d/bchsonify
 install -d -m 755 /opt/bchsonify
-for f in relay.py shop.py hdkey.py; do install -m 644 /tmp/$f /opt/bchsonify/$f; done
+for f in relay.py shop.py hdkey.py visits.py stats.py; do install -m 644 /tmp/$f /opt/bchsonify/$f; done
 install -m 644 /tmp/bchsonify-relay.service /etc/systemd/system/bchsonify-relay.service
-rm -f /tmp/relay.py /tmp/shop.py /tmp/hdkey.py /tmp/bchsonify-relay.service /tmp/bchsonify.sudoers
+rm -f /tmp/relay.py /tmp/shop.py /tmp/hdkey.py /tmp/visits.py /tmp/stats.py /tmp/bchsonify-relay.service /tmp/bchsonify.sudoers
 systemctl daemon-reload
 systemctl enable --now bchsonify-relay >/dev/null 2>&1
 systemctl restart bchsonify-relay
