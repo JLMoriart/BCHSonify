@@ -67,6 +67,8 @@ rm -f /tmp/make_mp3s.py
 rm -rf $LIVE.new && cp -al $STAGE $LIVE.new
 [ -d $LIVE ] && mv $LIVE $LIVE.old
 mv $LIVE.new $LIVE && rm -rf $LIVE.old
+# the access log, made Caddy's first: validating (as root) opens it, and would leave a new one root's, unwritable
+install -d -o caddy -g caddy /var/log/caddy && touch /var/log/caddy/access.log && chown caddy:caddy /var/log/caddy/access.log
 caddy validate --adapter caddyfile --config /tmp/Caddyfile >/dev/null 2>&1 || { caddy validate --adapter caddyfile --config /tmp/Caddyfile; exit 1; }
 install -m 644 /tmp/Caddyfile /etc/caddy/Caddyfile && rm -f /tmp/Caddyfile
 systemctl enable --now caddy >/dev/null 2>&1
