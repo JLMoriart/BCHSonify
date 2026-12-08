@@ -292,6 +292,26 @@ async function copy(btn, text, label) {
   setTimeout(() => { btn.textContent = label; }, 1500);
 }
 
+// ---- a link to one track, music.html#<its id> (music.json): that track starts. Browsers let a page start
+// sound by itself only where the visitor has played sound before, so if it can't, the track waits, shown,
+// and starts at the first click, tap or key press anywhere on the page.
+function playLinked() {
+  const id = decodeURIComponent(location.hash.slice(1)), t = byId.get(id);
+  if (!t) return;
+  rows.get(id).li.scrollIntoView({ block: "center" });
+  if (current !== id) { current = id; player.src = t.mp3; showPlaying(); }
+  const hint = $("linkHint") || el("p", { id: "linkHint", className: "link-hint" });
+  const started = () => { hint.remove(); for (const e of PRESSES) removeEventListener(e, press, true); };
+  const press = () => { if (current === id && player.paused) player.play().then(started, () => {}); else started(); };
+  const PRESSES = ["click", "touchend", "keydown"];
+  player.play().then(started, () => {
+    hint.textContent = `Tap or click anywhere to play “${t.title}”`;
+    $("tracks").before(hint);
+    for (const e of PRESSES) addEventListener(e, press, true);
+  });
+  if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: "Spirits of Bitcoin" });
+}
+
 // ---- start: the track list, then the latest status of orders still waiting
 (async () => {
   try {
@@ -301,6 +321,8 @@ async function copy(btn, text, label) {
   byId = new Map(catalog.tracks.map((t) => [t.id, t]));
   buildTracks();
   showCart();
+  playLinked();
+  addEventListener("hashchange", playLinked);
   for (const o of orders.filter((x) => x.status !== "paid")) { // paid while this page was closed?
     api(`shop/order/${o.id}?key=${encodeURIComponent(o.key)}`).then((v) => { o.status = v.status; saveOrders(); }).catch((e) => {
       if (e.status === 404) { orders = orders.filter((x) => x !== o); saveOrders(); }

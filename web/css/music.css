@@ -26,6 +26,8 @@ h2 { font-size: 16px; margin: 0 0 8px; }
 .track .seek { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .track .seek input { flex: 1; min-width: 60px; margin: 0; accent-color: var(--soul); height: 16px; }
 .track .actions { grid-area: actions; }
+/* a link to one track that the browser won't start by itself: it waits for the first tap */
+.link-hint { margin: 0 0 10px; padding: 10px 14px; border: 1px solid rgba(205,244,255,0.45); border-radius: 10px; color: var(--soul); text-align: center; }
 /* the free mp3 on the left, a divide, then buying the .wav */
 .actions, .bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 0; }
 .offer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
