@@ -300,13 +300,15 @@ function playLinked() {
   if (!t) return;
   rows.get(id).li.scrollIntoView({ block: "center" });
   if (current !== id) { current = id; player.src = t.mp3; showPlaying(); }
-  const hint = $("linkHint") || el("p", { id: "linkHint", className: "link-hint" });
+  // the message goes right above the track (in the list), so it's on screen with it
+  const hint = $("linkHint") || el("li", { id: "linkHint", className: "link-hint" });
   const started = () => { hint.remove(); for (const e of PRESSES) removeEventListener(e, press, true); };
   const press = () => { if (current === id && player.paused) player.play().then(started, () => {}); else started(); };
   const PRESSES = ["click", "touchend", "keydown"];
   player.play().then(started, () => {
-    hint.textContent = `Tap or click anywhere to play “${t.title}”`;
-    $("tracks").before(hint);
+    hint.textContent = `▶  Tap or click anywhere to play “${t.title}”`;
+    rows.get(id).li.before(hint);
+    hint.scrollIntoView({ block: "center" });
     for (const e of PRESSES) addEventListener(e, press, true);
   });
   if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: "Spirits of Bitcoin" });

@@ -27,7 +27,10 @@ h2 { font-size: 16px; margin: 0 0 8px; }
 .track .seek input { flex: 1; min-width: 60px; margin: 0; accent-color: var(--soul); height: 16px; }
 .track .actions { grid-area: actions; }
 /* a link to one track that the browser won't start by itself: it waits for the first tap */
-.link-hint { margin: 0 0 10px; padding: 10px 14px; border: 1px solid rgba(205,244,255,0.45); border-radius: 10px; color: var(--soul); text-align: center; }
+.link-hint { margin: 0; list-style: none; padding: 14px 16px; border-radius: 10px; background: #ffd84a; color: #1d1600; font-size: 17px; font-weight: 600;
+  text-align: center; box-shadow: 0 0 0 0 rgba(255,216,74,0.55); animation: link-hint 1.8s ease-out infinite; cursor: pointer; }
+@keyframes link-hint { 0% { box-shadow: 0 0 0 0 rgba(255,216,74,0.55); } 70%, 100% { box-shadow: 0 0 0 14px rgba(255,216,74,0); } }
+@media (prefers-reduced-motion: reduce) { .link-hint { animation: none; } }
 /* the free mp3 on the left, a divide, then buying the .wav */
 .actions, .bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 0; }
 .offer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
