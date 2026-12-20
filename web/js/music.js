@@ -314,6 +314,19 @@ function playLinked() {
   if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: "Spirits of Bitcoin" });
 }
 
+// ---- the space bar: pauses what's playing, or carries on with the paused track (the first, if none yet).
+// Not while typing in a field or in the payment window, and not instead of a linked track's first press
+// (playLinked's, which starts it). It also stops a focused button (Add to cart...) taking the press.
+const spaceIsOurs = (e) => (e.key === " " || e.code === "Space") && !e.ctrlKey && !e.metaKey && !e.altKey
+  && !e.target.closest?.("input:not([type=range]), textarea, select, [contenteditable]") && !document.querySelector("dialog[open]");
+addEventListener("keydown", (e) => {
+  if (!spaceIsOurs(e)) return;
+  e.preventDefault(); // (not a page scroll, nor a click on a focused button)
+  if (e.repeat || $("linkHint") || !catalog.tracks.length) return;
+  playTrack(current || catalog.tracks[0].id);
+});
+addEventListener("keyup", (e) => { if (spaceIsOurs(e)) e.preventDefault(); });
+
 // ---- start: the track list, then the latest status of orders still waiting
 (async () => {
   try {
